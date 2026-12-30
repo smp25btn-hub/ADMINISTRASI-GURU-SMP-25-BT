@@ -22,7 +22,8 @@ th,td{border:1px solid #c5d5cc;padding:6px;text-align:left}td input{width:68px}
 <div id="app" hidden>
   <div class="baris">
     <select id="ajar" aria-label="Kelas dan mapel"></select>
-    <select id="menu" aria-label="Menu"><option value="nilai">Input nilai</option><option value="jurnal">Jurnal</option><option value="rekap">Rekap</option></select>
+    <select id="menu" aria-label="Menu"><option value="absen">Absen mapel</option><option value="nilai">Input nilai</option><option value="jurnal">Jurnal</option><option value="rekap">Rekap</option></select>
+    <input id="tgl" type="date" aria-label="Tanggal pertemuan">
     <input id="bulan" type="month" aria-label="Bulan absensi">
     <button id="keluar">Keluar</button>
   </div>
@@ -36,6 +37,7 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0)
 let sesi = JSON.parse(sessionStorage.getItem("guru") || "null"), urut = 0;
 const hariIni = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Makassar" }).format(new Date());
 $("bulan").value = hariIni.slice(0, 7);
+$("tgl").value = $("tgl").max = hariIni;
 
 async function kirim(isi) {
   $("pesan").textContent = "Memproses...";
@@ -64,11 +66,23 @@ const sel = arr => arr.map(v => `<td>${esc(v)}</td>`).join("");
 async function tampil() {
   const [kelas, mapel] = $("ajar").value.split("|"), menu = $("menu").value, nomor = ++urut;
   $("bulan").hidden = menu !== "rekap";
+  $("tgl").hidden = menu !== "absen";
+  const tanggal = $("tgl").value;
   $("isi").innerHTML = "";
-  const r = await kirim({ mode: menu, kelas, mapel, bulan: $("bulan").value });
+  const r = await kirim({ mode: menu, kelas, mapel, bulan: $("bulan").value, tanggal });
   if (!r.ok || nomor !== urut) return;
 
-  if (menu === "nilai") {
+  if (menu === "absen") {
+    $("isi").innerHTML = tabel(["Nama", "Kehadiran"], r.data.map(s => `<tr data-nis="${esc(s.nis)}"><td>${esc(s.nama)}</td><td><select aria-label="Kehadiran ${esc(s.nama)}">` +
+      ["Hadir", "Sakit", "Izin", "Alpa"].map(v => `<option${v === s.status ? " selected" : ""}>${v}</option>`).join("") + "</select></td></tr>")) +
+      `<p><button id="simpan">Simpan absen</button></p>`;
+    $("simpan").onclick = async () => {
+      const tombol = $("simpan"); tombol.disabled = true;
+      const data = [...$("isi").querySelectorAll("tr[data-nis]")].map(tr => ({ nis: tr.dataset.nis, status: tr.querySelector("select").value }));
+      await kirim({ mode: "simpan_absen", kelas, mapel, tanggal, data });
+      tombol.disabled = false;
+    };
+  } else if (menu === "nilai") {
     $("isi").innerHTML = tabel(["Nama", "Tugas", "UAB", "SAS"], r.data.map(s => `<tr data-nis="${esc(s.nis)}"><td>${esc(s.nama)}</td>` +
       ["tugas", "uab", "sas"].map(k => `<td><input type="number" min="0" max="100" name="${k}" value="${esc(s[k])}" aria-label="${k} ${esc(s.nama)}"></td>`).join("") + "</tr>")) +
       `<p><button id="simpan">Simpan nilai</button></p>`;
@@ -106,6 +120,6 @@ $("masuk").onclick = async () => {
   if (r.ok) { sesi = r; sessionStorage.setItem("guru", JSON.stringify(r)); $("pass").value = ""; buka(); }
 };
 $("keluar").onclick = keluar;
-$("ajar").onchange = $("menu").onchange = $("bulan").onchange = tampil;
+$("ajar").onchange = $("menu").onchange = $("bulan").onchange = $("tgl").onchange = tampil;
 if (sesi) buka();
 </script></body></html>
