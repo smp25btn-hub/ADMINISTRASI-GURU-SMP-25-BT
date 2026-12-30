@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administrasi Guru - SMP Negeri 25 Buton</title>
+<style>
+body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#f3f6f4;color:#16261f}
+header{background:#14503c;color:#fff;padding:14px 16px;border-bottom:4px solid #d9a521}
+header h1{margin:0;font-size:1.15rem}
+main{max-width:860px;margin:auto;padding:16px}
+input,select,button,textarea{font:inherit;padding:8px;border:1px solid #9db3a8;border-radius:4px;background:#fff;color:inherit;box-sizing:border-box}
+button{background:#14503c;color:#fff;cursor:pointer}
+.baris{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+#login,form{display:grid;gap:8px;max-width:420px}
+.gulir{overflow-x:auto}table{border-collapse:collapse;width:100%;background:#fff}
+th,td{border:1px solid #c5d5cc;padding:6px;text-align:left}td input{width:68px}
+[hidden]{display:none!important}
+@media print{header,.baris,#pesan,button,form{display:none!important}}
+</style></head><body>
+<header><h1>Administrasi Guru SMP Negeri 25 Buton</h1><div id="siapa"></div></header>
+<main>
+<p id="pesan" role="status"></p>
+<div id="login"><input id="user" placeholder="Username" autocomplete="username"><input id="pass" type="password" placeholder="Password" autocomplete="current-password"><button id="masuk">Masuk</button></div>
+<div id="app" hidden>
+  <div class="baris">
+    <select id="ajar" aria-label="Kelas dan mapel"></select>
+    <select id="menu" aria-label="Menu"><option value="nilai">Input nilai</option><option value="jurnal">Jurnal</option><option value="rekap">Rekap</option></select>
+    <input id="bulan" type="month" aria-label="Bulan absensi">
+    <button id="keluar">Keluar</button>
+  </div>
+  <div id="isi"></div>
+</div>
+</main>
+<script>
+const URL_SERVER = "https://script.google.com/macros/s/AKfycbwyIcShwaxZanwcZ0CaBmWHlU_awQ2PPyCD9SU-BZMcNHjeKJxymClBvhBMng2ThXov/exec";
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+let sesi = JSON.parse(sessionStorage.getItem("guru") || "null"), urut = 0;
+const hariIni = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Makassar" }).format(new Date());
+$("bulan").value = hariIni.slice(0, 7);
+
+async function kirim(isi) {
+  $("pesan").textContent = "Memproses...";
+  try {
+    const r = await (await fetch(URL_SERVER, { method: "POST", body: JSON.stringify({ token: sesi?.token, ...isi }) })).json();
+    $("pesan").textContent = r.pesan || "";
+    if (r.keluar) keluar();
+    return r;
+  } catch (e) {
+    $("pesan").textContent = "Gagal terhubung. Periksa internet lalu coba lagi.";
+    return { ok: false };
+  }
+}
+function keluar() { sessionStorage.removeItem("guru"); sesi = null; $("app").hidden = true; $("login").hidden = false; $("siapa").textContent = ""; }
+function buka() {
+  $("login").hidden = true; $("app").hidden = false;
+  $("siapa").textContent = sesi.nama + ", semester " + sesi.semester;
+  const daftar = [...sesi.ajar];
+  if (sesi.wali && !daftar.some(a => a.kelas === sesi.wali)) daftar.push({ kelas: sesi.wali, mapel: "" });
+  $("ajar").innerHTML = daftar.map(a => `<option value="${esc(a.kelas + "|" + a.mapel)}">Kelas ${esc(a.kelas)} ${esc(a.mapel || "(wali)")}</option>`).join("");
+  tampil();
+}
+const tabel = (judul, baris) => `<div class="gulir"><table><tr>${judul.map(j => `<th>${j}</th>`).join("")}</tr>${baris.join("")}</table></div>`;
+const sel = arr => arr.map(v => `<td>${esc(v)}</td>`).join("");
+
+async function tampil() {
+  const [kelas, mapel] = $("ajar").value.split("|"), menu = $("menu").value, nomor = ++urut;
+  $("bulan").hidden = menu !== "rekap";
+  $("isi").innerHTML = "";
+  const r = await kirim({ mode: menu, kelas, mapel, bulan: $("bulan").value });
+  if (!r.ok || nomor !== urut) return;
+
+  if (menu === "nilai") {
+    $("isi").innerHTML = tabel(["Nama", "Tugas", "UAB", "SAS"], r.data.map(s => `<tr data-nis="${esc(s.nis)}"><td>${esc(s.nama)}</td>` +
+      ["tugas", "uab", "sas"].map(k => `<td><input type="number" min="0" max="100" name="${k}" value="${esc(s[k])}" aria-label="${k} ${esc(s.nama)}"></td>`).join("") + "</tr>")) +
+      `<p><button id="simpan">Simpan nilai</button></p>`;
+    $("simpan").onclick = async () => {
+      const tombol = $("simpan"); tombol.disabled = true;
+      const data = [...$("isi").querySelectorAll("tr[data-nis]")].map(tr => ({ nis: tr.dataset.nis, ...Object.fromEntries([...tr.querySelectorAll("input")].map(i => [i.name, i.value])) }));
+      await kirim({ mode: "simpan_nilai", kelas, mapel, data });
+      tombol.disabled = false;
+    };
+  } else if (menu === "jurnal") {
+    $("isi").innerHTML = `<form id="f"><input type="date" name="tanggal" value="${hariIni}" required><input name="pertemuan" placeholder="Pertemuan ke"><textarea name="materi" placeholder="Materi pokok / TP" required></textarea><textarea name="hambatan" placeholder="Hambatan / catatan kejadian"></textarea><textarea name="rtl" placeholder="Rencana tindak lanjut"></textarea><button>Simpan jurnal</button></form><br>` +
+      tabel(["Tanggal", "Ke", "Materi", "Hadir", "Hambatan", "Tindak lanjut"], r.data.map(j => `<tr>${sel([j.tanggal, j.pertemuan, j.materi, j.kehadiran, j.hambatan, j.rtl])}</tr>`));
+    $("f").onsubmit = async e => {
+      e.preventDefault();
+      const tombol = e.target.querySelector("button"); tombol.disabled = true;
+      const hasil = await kirim({ mode: "simpan_jurnal", kelas, mapel, ...Object.fromEntries(new FormData(e.target)) });
+      if (hasil.ok) tampil(); else tombol.disabled = false;
+    };
+  } else {
+    const kepala = ["NIS", "Nama", "Hadir", "Sakit", "Izin", "Alpa", "Nilai rapor"];
+    const data = r.data.map(s => [s.nis, s.nama, s.H, s.S, s.I, s.A, s.NR]);
+    $("isi").innerHTML = `<h2>Rekap kelas ${esc(kelas)} ${esc(mapel)} (${esc($("bulan").value)})</h2>` + tabel(kepala, data.map(d => `<tr>${sel(d)}</tr>`)) +
+      `<p><button id="cetak">Cetak</button> <button id="csv">Unduh CSV</button></p>`;
+    $("cetak").onclick = () => print();
+    $("csv").onclick = () => {
+      const csv = [kepala, ...data].map(b => b.map(v => `"${String(v).replace(/"/g, '""')}"`).join(";")).join("\n");
+      const a = document.createElement("a");
+      a.href = window.URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" }));
+      a.download = `rekap-${kelas}.csv`; a.click();
+    };
+  }
+}
+$("masuk").onclick = async () => {
+  const r = await kirim({ mode: "login", username: $("user").value.trim(), password: $("pass").value.trim() });
+  if (r.ok) { sesi = r; sessionStorage.setItem("guru", JSON.stringify(r)); $("pass").value = ""; buka(); }
+};
+$("keluar").onclick = keluar;
+$("ajar").onchange = $("menu").onchange = $("bulan").onchange = tampil;
+if (sesi) buka();
+</script></body></html>
